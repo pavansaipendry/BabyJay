@@ -128,3 +128,34 @@ def test_connections_are_read_only(db):
             conn.execute("DELETE FROM courses")
     finally:
         conn.close()
+
+
+def test_hybrid_faculty_search_adds_semantic_matches(db):
+    """Fengjun Li is listed under "security", not "cybersecurity": only the vector search finds her."""
+    hits = [{"name": "Fengjun Li", "email": "fli@eecs.ku.edu"},
+            {"name": "Alexandru Bardas", "email": "alexbardas@ku.edu"}]
+    rows = store.find_faculty(research_area="cybersecurity", department="EECS", semantic_hits=hits)
+    assert [(r["name"], r["matched_by"]) for r in rows] == [
+        ("Alexandru Bardas", "keyword+semantic"), ("Fengjun Li", "semantic"),
+    ]
+
+
+def test_hybrid_faculty_search_matches_by_name_and_respects_department(db):
+    hits = [{"name": "Ada Li", "email": ""}, {"name": "Lisa Example", "email": "lisa@ku.edu"},
+            {"name": "Nobody Here", "email": "nobody@ku.edu"}]
+    assert [r["name"] for r in store.find_faculty(research_area="anything", semantic_hits=hits)] == [
+        "Ada Li", "Lisa Example"]
+    assert [r["name"] for r in store.find_faculty(research_area="anything", department="math",
+                                                  semantic_hits=hits)] == ["Ada Li"]
+
+
+def test_hybrid_faculty_search_ranks_people_in_both_lists_first(db):
+    # Keyword finds only Ada Li; the vector search ranks Lisa first and Ada second.
+    hits = [{"email": "lisa@ku.edu"}, {"email": "ada@ku.edu"}]
+    rows = store.find_faculty(research_area="probability", semantic_hits=hits)
+    assert [r["name"] for r in rows] == ["Ada Li", "Lisa Example"]
+
+
+def test_name_search_ignores_semantic_hits(db):
+    hits = [{"email": "lisa@ku.edu"}]
+    assert [r["name"] for r in store.find_faculty(name="Fengjun Li", semantic_hits=hits)] == ["Fengjun Li"]

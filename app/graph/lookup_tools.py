@@ -22,7 +22,7 @@ from langchain_core.tools import BaseTool, StructuredTool
 from pydantic import BaseModel, Field
 
 from app.graph.state import RouteResult, empty_route_result
-from app.structured import store
+from app.structured import semantic, store
 
 NO_ROWS = "No matching rows."
 _DESC_CHARS = 350
@@ -113,7 +113,8 @@ def _faculty_line(r: Dict[str, Any]) -> str:
 
 def _find_faculty(name: Optional[str] = None, research_area: Optional[str] = None,
                   department: Optional[str] = None) -> RouteResult:
-    rows = store.find_faculty(name=name, research_area=research_area, department=department)
+    hits = semantic.faculty_hits(research_area, department) if research_area and not name else []
+    rows = store.find_faculty(name=name, research_area=research_area, department=department, semantic_hits=hits)
     return _as_result("structured_faculty", "KU faculty directory", rows, [_faculty_line(r) for r in rows])
 
 
