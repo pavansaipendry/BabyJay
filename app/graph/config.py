@@ -51,6 +51,7 @@ DEFAULT_VARIANT: str = "baseline"
 # LangSmith
 DEFAULT_LANGSMITH_PROJECT: str = "babyjay-langgraph"
 DATASET_NAME: str = "babyjay-rag-46"          # built from app/scripts/eval_rag.py QA_PAIRS
+HELDOUT_DATASET_NAME: str = "babyjay-heldout-30"  # app/evals/heldout.py; never tune against it
 MIN_ENTITY_PRECISION: float = 0.93            # CI gate; matches the current 43/46 baseline
 
 
