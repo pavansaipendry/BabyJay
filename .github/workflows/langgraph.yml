@@ -1,7 +1,7 @@
 name: LangGraph tests
 
-# Offline tests for the LangGraph port (app/graph) and its LangSmith eval module
-# (app/evals). They use the fakes in tests/graph/fakes.py, so they need no API
+# Offline tests for the LangGraph port (app/graph), the structured lookup data
+# (app/structured) and the LangSmith eval module (app/evals). They use the fakes in tests/graph/fakes.py, so they need no API
 # keys, no network calls to the LLM providers and no data/ folder. The LangSmith
 # experiments themselves are run by hand (see the README), not here.
 
@@ -54,6 +54,9 @@ jobs:
       - name: Run offline tests
         run: |
           # tests/evals arrives with the LangSmith piece; run it whenever it exists.
+          # tests/structured builds its own small database from fixture JSON.
           paths="tests/graph"
-          if [ -d tests/evals ]; then paths="$paths tests/evals"; fi
+          for d in tests/evals tests/structured; do
+            if [ -d "$d" ]; then paths="$paths $d"; fi
+          done
           python -m pytest $paths -q

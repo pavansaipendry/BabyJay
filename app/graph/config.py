@@ -11,6 +11,8 @@ LANGSMITH_API_KEY      LangSmith; tracing and evals are skipped when it's unset
 LANGSMITH_TRACING      "true" to send traces (LangChain / LangGraph read this directly)
 LANGSMITH_PROJECT      project the traces go to (default below)
 BABYJAY_LIVE_LOOKUP    "0" to disable the live classes.ku.edu tool (default on)
+BABYJAY_SELECTOR_MODEL model id for the agentic variant's tool selection (default FAST_MODEL)
+BABYJAY_STRUCTURED_DB  path of the structured SQLite database (default data/structured/babyjay.db)
 """
 
 import os
@@ -21,6 +23,8 @@ from app.rag.chat import HAIKU_MODEL, SONNET_MODEL
 
 FAST_MODEL: str = HAIKU_MODEL      # classifier fallback, cleaning, follow-up rewrite, greetings
 ANSWER_MODEL: str = SONNET_MODEL   # final grounded answer
+# Tool selection in the agentic variant. Haiku by default; BABYJAY_SELECTOR_MODEL overrides it.
+SELECTOR_MODEL: str = os.getenv("BABYJAY_SELECTOR_MODEL", FAST_MODEL)
 
 # Same limits as app/rag/chat.py so answers match the legacy pipeline.
 MAX_CONTEXT_CHARS: int = 4000
@@ -37,8 +41,11 @@ ANSWER_MAX_TOKENS: int = 1500
 #                 compound questions the regexes miss
 #   few_shot_cot  both of the above
 #   react         no fixed graph: a ReAct tool-calling agent over the same tools
-PromptVariant = Literal["baseline", "few_shot", "cot", "few_shot_cot", "react"]
-PROMPT_VARIANTS: Tuple[str, ...] = ("baseline", "few_shot", "cot", "few_shot_cot", "react")
+#   agentic       agentic RAG (app/graph/agentic.py): SELECTOR_MODEL picks exact-lookup
+#                 tools over the structured SQLite data plus the hybrid retriever,
+#                 one or more per question part; ANSWER_MODEL writes the answer
+PromptVariant = Literal["baseline", "few_shot", "cot", "few_shot_cot", "react", "agentic"]
+PROMPT_VARIANTS: Tuple[str, ...] = ("baseline", "few_shot", "cot", "few_shot_cot", "react", "agentic")
 DEFAULT_VARIANT: str = "baseline"
 
 # LangSmith
