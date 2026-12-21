@@ -23,7 +23,9 @@ bcrypt==4.2.0
 requests==2.32.0
 
 # Utils
-pydantic==2.7.0
+# >=2.7.4 because langchain-core 1.x / langgraph 1.x need it (see requirements-langgraph.txt).
+# FastAPI 0.115 and supabase 2.9.1 both accept any pydantic 2.x.
+pydantic>=2.7.4,<3
 # chromadb 1.3.5 matches the on-disk schema at data/vectordb/chroma.sqlite3 —
 # 0.4.24 queries `collections.topic` which was dropped in chromadb 0.5, so
 # reading the current DB with 0.4.24 crashes with

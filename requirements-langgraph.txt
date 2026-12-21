@@ -1,0 +1,15 @@
+# LangGraph port of the BabyJay pipeline (app/graph) and its LangSmith evals (app/evals).
+# Kept separate from requirements.txt so the production API image doesn't pull these in
+# until the graph is actually served.
+#
+#   pip install -r requirements-langgraph.txt
+-r requirements.txt
+
+langgraph>=1.0,<2
+langchain>=1.0,<2            # create_agent for the ReAct path
+langchain-core>=1.0,<2
+langchain-anthropic>=1.0,<2
+langsmith>=0.4,<1
+
+# Offline unit tests for the graph (tests/graph)
+pytest>=8

@@ -1,0 +1,59 @@
+"""
+Shared configuration for the LangGraph port and its LangSmith evals.
+
+Everything secret comes from the environment; nothing here should ever hold a key.
+
+Environment variables
+---------------------
+ANTHROPIC_API_KEY      Claude, for the classifier fallback, rewrite steps and answers
+OPENAI_API_KEY         embeddings for the ChromaDB collection (same as app/rag)
+LANGSMITH_API_KEY      LangSmith; tracing and evals are skipped when it's unset
+LANGSMITH_TRACING      "true" to send traces (LangChain / LangGraph read this directly)
+LANGSMITH_PROJECT      project the traces go to (default below)
+BABYJAY_LIVE_LOOKUP    "0" to disable the live classes.ku.edu tool (default on)
+"""
+
+import os
+from typing import Literal, Tuple
+
+# Reuse the exact model ids the production chat uses so the port is comparable.
+from app.rag.chat import HAIKU_MODEL, SONNET_MODEL
+
+FAST_MODEL: str = HAIKU_MODEL      # classifier fallback, cleaning, follow-up rewrite, greetings
+ANSWER_MODEL: str = SONNET_MODEL   # final grounded answer
+
+# Same limits as app/rag/chat.py so answers match the legacy pipeline.
+MAX_CONTEXT_CHARS: int = 4000
+MAX_HISTORY_MESSAGES: int = 10
+ANSWER_TEMPERATURE: float = 0.7
+ANSWER_MAX_TOKENS: int = 1500
+
+# Prompt-engineering variants. Each one is run as its own LangSmith experiment on
+# the same dataset so the README can report the difference with real numbers.
+#   baseline      production behaviour: regex classifier with its own LLM fallback,
+#                 regex-only compound-question splitter
+#   few_shot      router LLM fallback replaced by the few-shot classify chain
+#   cot           regex splitter, plus the chain-of-thought decompose chain for
+#                 compound questions the regexes miss
+#   few_shot_cot  both of the above
+#   react         no fixed graph: a ReAct tool-calling agent over the same tools
+PromptVariant = Literal["baseline", "few_shot", "cot", "few_shot_cot", "react"]
+PROMPT_VARIANTS: Tuple[str, ...] = ("baseline", "few_shot", "cot", "few_shot_cot", "react")
+DEFAULT_VARIANT: str = "baseline"
+
+# LangSmith
+DEFAULT_LANGSMITH_PROJECT: str = "babyjay-langgraph"
+DATASET_NAME: str = "babyjay-rag-46"          # built from app/scripts/eval_rag.py QA_PAIRS
+MIN_ENTITY_PRECISION: float = 0.93            # CI gate; matches the current 43/46 baseline
+
+
+def langsmith_project() -> str:
+    return os.getenv("LANGSMITH_PROJECT", DEFAULT_LANGSMITH_PROJECT)
+
+
+def langsmith_enabled() -> bool:
+    return bool(os.getenv("LANGSMITH_API_KEY"))
+
+
+def live_lookup_enabled() -> bool:
+    return os.getenv("BABYJAY_LIVE_LOOKUP", "1") != "0"
