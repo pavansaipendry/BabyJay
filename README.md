@@ -1,5 +1,7 @@
 # BabyJay
 
+[![LangGraph tests](https://github.com/pavansaipendry/BabyJay/actions/workflows/langgraph.yml/badge.svg)](https://github.com/pavansaipendry/BabyJay/actions/workflows/langgraph.yml)
+
 An intelligent AI-powered campus assistant for the University of Kansas, built with RAG (Retrieval-Augmented Generation) technology. BabyJay helps students find information about courses, faculty, dining, transit, and more with natural language queries.
 
 **Live Demo:** [https://babyjay.bot](https://babyjay.bot)
@@ -412,6 +414,150 @@ BabyJay intelligently routes queries based on intent classification:
 | `dining_info` | "When does the Burge Union close?" | CampusRetriever |
 | `transit_info` | "Bus schedule to engineering" | CampusRetriever |
 | `general` | "Tell me about KU traditions" | Vector Search Fallback |
+
+## LangGraph Port (LangChain, LangGraph, LangSmith)
+
+`app/graph` is a port of the production pipeline above onto **LangChain** and **LangGraph**, measured with **LangSmith**. The original modules in `app/rag` stay untouched and still do the real retrieval and still serve production. The port re-expresses the control flow as a LangGraph `StateGraph` and exposes every retrieval strategy as a LangChain tool, so each step of a query (classify, split, retrieve, merge, answer) shows up as its own run in a LangSmith trace and can be evaluated on its own.
+
+### Graph architecture
+
+One user turn through the graph:
+
+```
+START → guard ──(greeting / about / off_topic / invalid)──→ canned_reply → END
+          │ rag
+          ▼
+      rewrite        local QueryPreprocessor, then the clean chain, then the follow-up
+          │          rewrite chain when there is chat history
+          ▼
+      split          QueryDecomposer + multi-domain detection (regex), plus the
+          │          chain-of-thought decompose chain in the cot variants
+          │  Send("retrieve", sub_query) per sub-question          (map)
+          ▼
+      retrieve       classify (regex, or the few-shot chain below 0.7 confidence in
+          │          the few_shot variants) → conditional edge on intent → tool node,
+          │          plus live_course_lookup when the live-intent detector fires
+          ▼
+      merge          QueryDecomposer.merge_sub_results, capped at 4,000 chars  (reduce)
+          │──(no context, not retried yet)──→ ku_retry → split     (one retry loop)
+          ▼
+      answer         answer chain → END
+```
+
+### What each piece uses
+
+| Layer | Module | What it does |
+|-------|--------|--------------|
+| **LangChain retriever** | `app/graph/retriever.py` | `BabyJayRetriever`, a `BaseRetriever` over the ChromaDB collection (vector + BM25 with reciprocal rank fusion), so every vector search is a traced retriever run |
+| **LangChain tools** | `app/graph/tools.py` | Seven `@tool`s that return the same `RouteResult` dicts the router returns today: `search_faculty`, `search_courses`, `search_campus`, `search_eecs`, `search_buildings`, `vector_search`, `live_course_lookup` (live classes.ku.edu seats) |
+| **LangChain LCEL chains** | `app/graph/chains.py` | `ChatPromptTemplate \| ChatAnthropic \| StrOutputParser` chains for the answer, greeting, about, query cleaning and follow-up rewrite steps, with `.with_fallbacks()` that keep the legacy failure behaviour |
+| **LangGraph** | `app/graph/graph.py`, `state.py` | The `StateGraph` above: typed state with a list-concat reducer, conditional edges per intent, `Send` fan-out for compound questions, and a bounded retry loop |
+| **LangGraph agent** | `app/graph/agent.py` | A ReAct tool-calling agent (`langchain.agents.create_agent`) over the same seven tools, with a recursion limit |
+| **LangSmith** | `app/evals/langsmith_eval.py` | Tracing, the `babyjay-rag-46` dataset, the evaluators and one experiment per target |
+
+Dependencies are injected through `GraphDeps` (`app/graph/deps.py`), so the offline tests swap in fake tools and fake chat models and run with no keys, no network and no `data/` folder.
+
+### Prompt engineering
+
+All experimental prompts live in `app/graph/prompts.py` and the chains that use them in `app/graph/reasoning.py` and `app/graph/agent.py`, so they can be versioned, diffed and compared as LangSmith experiments.
+
+- **Few-shot prompting (router).** A `FewShotChatMessagePromptTemplate` of labelled questions covering every intent, including the cases the regex classifier gets wrong (bare department names, "history of KU", a person's name plus "email"). It replaces the classifier's LLM fallback only when regex confidence is below 0.7. None of the examples come from the 46-question eval set, so the eval is not contaminated.
+- **Chain-of-thought prompting (compound questions).** The decompose prompt asks the model to reason step by step about which separate facts a question needs, then emit a final JSON list of standalone sub-questions, with a few worked examples. Only the final list is parsed; the reasoning stays visible in the LangSmith trace. It runs only after the regex splitter declines.
+- **ReAct prompting (agent).** Instead of the fixed router graph, the agent reasons, picks a tool, reads the observation and repeats until it can answer, under a system prompt with the same KU-only scope and answer rules as production.
+
+Each variant is a value of `PROMPT_VARIANTS` in `app/graph/config.py`:
+
+| Variant | Router | Compound-question split | Control flow |
+|---------|--------|-------------------------|--------------|
+| `baseline` | regex classifier with its own LLM fallback (production behaviour) | regex only | fixed graph |
+| `few_shot` | regex, then the few-shot chain below 0.7 confidence | regex only | fixed graph |
+| `cot` | regex classifier with its own LLM fallback | regex, then the chain-of-thought chain | fixed graph |
+| `few_shot_cot` | few-shot | chain-of-thought | fixed graph |
+| `react` | none, the agent picks tools | none, the agent decides | ReAct agent |
+
+### Running the graph
+
+```bash
+pip install -r requirements-langgraph.txt
+```
+
+```python
+from app.graph.graph import ask
+
+out = ask("Who teaches EECS 738 and how many seats are left?", variant="few_shot_cot")
+print(out["answer"])
+```
+
+`ask()` takes an optional `history` list of `{"role", "content"}` messages and returns the answer together with the retrieved context, the source and the ranked results. `variant="react"` runs the ReAct agent instead of the fixed graph.
+
+### Environment variables
+
+Add these to the same `.env` as the main app:
+
+| Variable | Needed for | Notes |
+|----------|------------|-------|
+| `ANTHROPIC_API_KEY` | every LLM call | Same Claude models as production (Haiku for the fast steps, Sonnet for the answer) |
+| `OPENAI_API_KEY` | embeddings | Same embedding model as `app/rag` |
+| `LANGSMITH_API_KEY` | tracing and evals | Tracing and evals are skipped when it's unset |
+| `LANGSMITH_TRACING` | tracing | `true` to send traces. The eval runner turns it on by default when the API key is set |
+| `LANGSMITH_PROJECT` | tracing | Defaults to `babyjay-langgraph` |
+| `BABYJAY_LIVE_LOOKUP` | live seats tool | `0` turns off the classes.ku.edu lookup (default on) |
+
+The graph and the evals also need the local `data/` folder (ChromaDB and the JSON indexes), which is not in the repo.
+
+### LangSmith experiments
+
+The 46 question and answer pairs in `app/scripts/eval_rag.py` are uploaded as the LangSmith dataset `babyjay-rag-46`. Each target runs over the same dataset as its own experiment:
+
+- `legacy`: the current production router pipeline
+- `graph:baseline`, `graph:few_shot`, `graph:cot`, `graph:few_shot_cot`, `graph:react`: the LangGraph port with each prompt variant
+
+Every experiment is scored by the same evaluators:
+
+- `entity_precision`: the expected entity appears in the answer
+- `retrieval_precision@5`, `retrieval_recall@5`, `retrieval_mrr`: retrieval quality of the top 5 results
+- `retrieval_relevance`, `groundedness`, `correctness`, `response_relevance`: the existing LLM-as-judge evaluators from `eval_rag.py`, unchanged
+
+```bash
+# Upload or sync the dataset, then run every target
+python -m app.evals.langsmith_eval --upload --all-variants
+
+# One target at a time
+python -m app.evals.langsmith_eval --target graph:few_shot
+python -m app.evals.langsmith_eval --target legacy
+
+# Entity and retrieval metrics only, no LLM judge calls
+python -m app.evals.langsmith_eval --target graph:react --skip-judges
+
+# Markdown table of the latest experiment per target
+python -m app.evals.langsmith_eval --summary
+```
+
+The command exits with code 1 when mean entity precision drops below 0.93 (change it with `--min-entity-precision`), so it works as a quality gate.
+
+**Where to see results:** open [smith.langchain.com](https://smith.langchain.com), go to **Datasets & Experiments**, and open `babyjay-rag-46`. Every target is an experiment named `babyjay-<target>-...` (for example `babyjay-graph-few_shot-...`). Select several experiments and choose **Compare** to see the scores side by side and open any question's full trace, down to each graph node, chain and tool call. Traces from ad hoc runs go to the `babyjay-langgraph` project.
+
+### Results
+
+> **Placeholder.** These cells are filled in from `python -m app.evals.langsmith_eval --summary` after running the experiments on a machine with the keys and `data/`. No numbers below are measured yet.
+
+| Target | Entity precision | Precision@5 | Recall@5 | MRR | Groundedness | Correctness |
+|--------|------------------|-------------|----------|-----|--------------|-------------|
+| `legacy` | _TBD_ | _TBD_ | _TBD_ | _TBD_ | _TBD_ | _TBD_ |
+| `graph:baseline` | _TBD_ | _TBD_ | _TBD_ | _TBD_ | _TBD_ | _TBD_ |
+| `graph:few_shot` | _TBD_ | _TBD_ | _TBD_ | _TBD_ | _TBD_ | _TBD_ |
+| `graph:cot` | _TBD_ | _TBD_ | _TBD_ | _TBD_ | _TBD_ | _TBD_ |
+| `graph:few_shot_cot` | _TBD_ | _TBD_ | _TBD_ | _TBD_ | _TBD_ | _TBD_ |
+| `graph:react` | _TBD_ | _TBD_ | _TBD_ | _TBD_ | _TBD_ | _TBD_ |
+
+### Offline tests and CI
+
+```bash
+pip install -r requirements-langgraph.txt
+pytest tests/graph tests/evals -q
+```
+
+These tests use the fakes in `tests/graph/fakes.py` and need no API keys, network or `data/`. GitHub Actions runs them on every push and pull request (`.github/workflows/langgraph.yml`). The LangSmith experiments are not run in CI because they call paid APIs and need the local `data/` folder.
 
 ## 🔄 Data Pipeline
 
