@@ -15,6 +15,32 @@ from .faculty_search import FacultySearcher
 from .bm25_scorer import BM25Scorer, hybrid_merge
 
 
+# smart_search() buckets, in the order their documents appear in its "context".
+SMART_SEARCH_SECTIONS: Tuple[Tuple[str, str], ...] = (
+    ("dining", "DINING"),
+    ("transit", "TRANSIT"),
+    ("courses", "COURSE"),
+    ("buildings", "BUILDING"),
+    ("offices", "OFFICE"),
+    ("admissions", "ADMISSION"),
+    ("calendar", "CALENDAR"),
+    ("faqs", "FAQ"),
+    ("tuition", "TUITION"),
+    ("financial_aid", "FINANCIAL AID"),
+    ("housing", "HOUSING"),
+    ("libraries", "LIBRARY"),
+    ("recreation", "RECREATION"),
+    ("campus_safety", "CAMPUS SAFETY"),
+    ("student_organizations", "STUDENT ORGANIZATIONS"),
+    ("faculty", "FACULTY"),
+)
+
+
+def smart_search_hits(results: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Every document behind smart_search()'s "context", in the same order."""
+    return [r for key, _ in SMART_SEARCH_SECTIONS for r in (results.get(key) or [])]
+
+
 class Retriever:
     def __init__(self, persist_directory: str = None):
         if persist_directory is None:
@@ -407,24 +433,7 @@ class Retriever:
 
         # --- build context ---
         ctx = []
-        for key, label in [
-            ("dining", "DINING"),
-            ("transit", "TRANSIT"),
-            ("courses", "COURSE"),
-            ("buildings", "BUILDING"),
-            ("offices", "OFFICE"),
-            ("admissions", "ADMISSION"),
-            ("calendar", "CALENDAR"),
-            ("faqs", "FAQ"),
-            ("tuition", "TUITION"),
-            ("financial_aid", "FINANCIAL AID"),
-            ("housing", "HOUSING"),
-            ("libraries", "LIBRARY"),
-            ("recreation", "RECREATION"),
-            ("campus_safety", "CAMPUS SAFETY"),
-            ("student_organizations", "STUDENT ORGANIZATIONS"),
-            ("faculty", "FACULTY"),
-        ]:
+        for key, label in SMART_SEARCH_SECTIONS:
             if results.get(key):
                 ctx.append(f"=== {label} INFORMATION ===")
                 ctx.extend([r["content"] for r in results[key]])

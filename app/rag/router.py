@@ -19,6 +19,7 @@ Fallback (ChromaDB, ~500-1000ms):
 """
 
 import os
+import threading
 from typing import Dict, Any, List, Optional
 from pathlib import Path
 
@@ -32,18 +33,28 @@ from .query_decomposer import QueryDecomposer
 from .eecs_program_retriever import EECSProgramRetriever
 from .eecs_resources_retriever import EECSResourcesRetriever
 
-# Lazy import reranker to avoid slowing startup
+# Lazy import reranker to avoid slowing startup.
+# The first call imports torch + transformers and loads the model. Several threads
+# doing that at once (the LangSmith eval runs 4 workers) can deadlock on import
+# locks, so only one thread ever builds it; a failed load isn't retried per query.
 _reranker = None
+_reranker_tried = False
+_reranker_lock = threading.Lock()
+_vector_retriever_lock = threading.Lock()  # see QueryRouter.vector_retriever
 
 
 def _get_reranker():
-    global _reranker
-    if _reranker is None:
-        try:
-            from .reranker import Reranker
-            _reranker = Reranker()
-        except Exception:
-            _reranker = None
+    global _reranker, _reranker_tried
+    if _reranker_tried:
+        return _reranker
+    with _reranker_lock:
+        if not _reranker_tried:
+            try:
+                from .reranker import Reranker
+                _reranker = Reranker()
+            except Exception:
+                _reranker = None
+            _reranker_tried = True
     return _reranker
 
 
@@ -86,10 +97,13 @@ class QueryRouter:
     
     @property
     def vector_retriever(self):
-        """Lazy load vector retriever to avoid circular imports."""
+        """Lazy load vector retriever to avoid circular imports. Built once even
+        when several threads ask for it at the same time."""
         if self._vector_retriever is None:
-            from .retriever import Retriever
-            self._vector_retriever = Retriever()
+            with _vector_retriever_lock:
+                if self._vector_retriever is None:
+                    from .retriever import Retriever
+                    self._vector_retriever = Retriever()
         return self._vector_retriever
     
     def route(self, query: str, use_vector_fallback: bool = True) -> Dict[str, Any]:
@@ -665,16 +679,30 @@ class QueryRouter:
             "query_info": classification,
         }
         context = self.context_builder.build(query, builder_payload)
+        prebuilt = False
         if not context:
             context = results.get("context", "")
+            if context:
+                # The answer will be grounded in smart_search's own text, which
+                # covers every bucket it searched, not just this intent's. Report
+                # those documents as the results, or retrieval metrics (and anyone
+                # else reading "results") see an empty list next to a full context.
+                from .retriever import smart_search_hits
+                specific_results = smart_search_hits(results)
+                prebuilt = True
 
-        return {
+        out = {
             "results": specific_results,
             "context": context,
             "source": "vector_retriever",
             "query_info": classification,
             "result_count": len(specific_results)
         }
+        if prebuilt:
+            # Tells ContextBuilder to keep this context as is rather than rebuild
+            # it from the results, so answers stay exactly what they were.
+            out["prebuilt_context"] = True
+        return out
 
 
 # Quick test

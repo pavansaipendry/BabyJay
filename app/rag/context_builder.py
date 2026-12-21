@@ -44,7 +44,7 @@ class ContextBuilder:
             "eecs_career_info",
             "eecs_leadership_info",
             "eecs_advising_info",
-        ) or source == "offices_retriever":
+        ) or source == "offices_retriever" or route_result.get("prebuilt_context"):
             return route_result.get("context", "")
 
         if not results:

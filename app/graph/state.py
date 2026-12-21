@@ -17,6 +17,7 @@ class RouteResult(TypedDict, total=False):
     source: str                     # e.g. "faculty_searcher", "course_vector", "live_course_lookup"
     query_info: Dict[str, Any]      # the classification that picked this tool
     result_count: int
+    prebuilt_context: bool          # context is final; ContextBuilder passes it through
 
 
 class Classification(TypedDict, total=False):

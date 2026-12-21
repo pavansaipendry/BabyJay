@@ -6,8 +6,9 @@ tests build one from tests/graph/fakes.py. Nothing here touches the network
 or ChromaDB until default_deps() / get_router() is actually called.
 """
 
+import threading
 from dataclasses import dataclass
-from functools import lru_cache, partial
+from functools import partial
 from typing import Any, Callable, Dict, Mapping, TYPE_CHECKING
 
 from langchain_core.runnables import Runnable
@@ -40,11 +41,24 @@ class GraphDeps:
     variant: str = DEFAULT_VARIANT                      # one of config.PROMPT_VARIANTS except "react"
 
 
-@lru_cache(maxsize=1)
+_router: "QueryRouter | None" = None
+_router_lock = threading.Lock()
+
+
 def get_router() -> "QueryRouter":
-    """One QueryRouter per process: it loads ChromaDB, the faculty JSON and the reranker."""
-    from app.rag.router import QueryRouter
-    return QueryRouter()
+    """One QueryRouter per process: it loads ChromaDB, the faculty JSON and the reranker.
+
+    Locked rather than lru_cache'd: lru_cache lets every thread that misses the
+    cache build its own router at the same time, which is what the eval's worker
+    threads all did on the first example.
+    """
+    global _router
+    if _router is None:
+        with _router_lock:
+            if _router is None:
+                from app.rag.router import QueryRouter
+                _router = QueryRouter()
+    return _router
 
 
 def default_deps(variant: str = DEFAULT_VARIANT) -> GraphDeps:

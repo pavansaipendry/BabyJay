@@ -318,12 +318,15 @@ def test_main_needs_a_langsmith_key(monkeypatch):
 
 def test_main_runs_every_target_and_applies_the_entity_gate(monkeypatch, capsys):
     monkeypatch.setattr(le, "check_target_ready", lambda t: None)
+    warmed = []
+    monkeypatch.setattr(le, "warm_up", warmed.append)
     client = FakeEvalClient(entity_score=0.9)
     code = le.main(["--upload", "--all-variants", "--skip-judges"], client=client)
     assert [kw["experiment_prefix"] for _, kw in client.evaluated] == [
         "babyjay-" + t.replace(":", "-") for t in le.all_targets()
     ]
     assert len(client.examples) == 46
+    assert warmed == le.all_targets()                  # every target warmed before its run
     assert code == 1                                   # 0.90 < 0.93
     assert "| graph:react |" in capsys.readouterr().out
 
@@ -336,6 +339,7 @@ def test_main_skips_targets_that_are_not_merged(monkeypatch):
         if t == "graph:react":
             raise RuntimeError("graph:react is not ready")
     monkeypatch.setattr(le, "check_target_ready", ready)
+    monkeypatch.setattr(le, "warm_up", lambda t: None)
     client = FakeEvalClient()
     assert le.main(["--target", "legacy", "--target", "graph:react"], client=client) == 1
     assert len(client.evaluated) == 1
@@ -391,3 +395,151 @@ def test_end_to_end_with_real_langsmith_evaluate_offline(monkeypatch):
     assert agg["runs"] == 2 and agg["errors"] == 0
     assert agg["means"]["entity_precision"] == 0.5     # E01 matches, E02 (\b4\b) doesn't
     assert agg["means"]["retrieval_mrr"] == 0.25        # rank 2 on E01, none on E02
+
+
+# ── concurrency: the run used to stop after its first example ─────────────────
+
+import threading
+import time
+
+
+class _SlowRouter:
+    """Stands in for QueryRouter: slow to build, counts how often it is built."""
+    built = 0
+
+    def __init__(self):
+        type(self).built += 1
+        time.sleep(0.05)
+        self.vector_retriever = object()
+
+    def route(self, question):
+        return {"context": "ctx", "source": "s",
+                "results": [{"content": "miss"}, {"content": "agah@ku.edu"}]}
+
+
+@pytest.fixture
+def fresh_router(monkeypatch):
+    from app.graph import deps
+    import app.rag.router as router_mod
+    _SlowRouter.built = 0
+    monkeypatch.setattr(deps, "_router", None)
+    monkeypatch.setattr(router_mod, "QueryRouter", _SlowRouter)
+    return deps
+
+
+def test_get_router_builds_one_router_under_concurrent_first_calls(fresh_router):
+    barrier = threading.Barrier(8)
+    seen = []
+
+    def worker():
+        barrier.wait()
+        seen.append(fresh_router.get_router())
+
+    threads = [threading.Thread(target=worker) for _ in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(5)
+    assert _SlowRouter.built == 1
+    assert len(seen) == 8 and all(r is seen[0] for r in seen)
+
+
+def test_reranker_is_loaded_once_under_concurrent_first_calls(monkeypatch):
+    import app.rag.router as router_mod
+    import app.rag.reranker as reranker_mod
+    loads = []
+
+    class SlowReranker:
+        def __init__(self):
+            loads.append(1)
+            time.sleep(0.05)
+
+    monkeypatch.setattr(reranker_mod, "Reranker", SlowReranker)
+    monkeypatch.setattr(router_mod, "_reranker", None)
+    monkeypatch.setattr(router_mod, "_reranker_tried", False)
+    barrier = threading.Barrier(8)
+    got = []
+
+    def worker():
+        barrier.wait()
+        got.append(router_mod._get_reranker())
+
+    threads = [threading.Thread(target=worker) for _ in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(5)
+    assert len(loads) == 1
+    assert len(got) == 8 and all(r is got[0] for r in got)
+
+
+def test_warm_up_builds_the_lazy_pieces_on_the_calling_thread(monkeypatch, fresh_router):
+    import app.rag.router as router_mod
+    from app.graph import graph
+    from app.graph import chains
+    from app.tools import intent_detector
+    me = threading.get_ident()
+    calls = []
+
+    def record(name):
+        def f(*a, **k):
+            calls.append((name, threading.get_ident()))
+        return f
+
+    monkeypatch.setattr(router_mod, "_get_reranker", record("reranker"))
+    monkeypatch.setattr(graph, "_graph_for", record("graph"))
+    monkeypatch.setattr(chains, "_rlhf_optimizer", record("rlhf"))
+    monkeypatch.setattr(intent_detector, "get_live_course_detector", record("live"))
+    monkeypatch.setenv("BABYJAY_LIVE_LOOKUP", "1")
+
+    le.warm_up("legacy")
+    assert _SlowRouter.built == 1
+    assert [c for c, _ in calls] == ["reranker"]
+
+    calls.clear()
+    le.warm_up("graph:cot")
+    assert [c for c, _ in calls] == ["reranker", "rlhf", "live", "graph"]
+    assert all(tid == me for _, tid in calls)
+    assert _SlowRouter.built == 1                       # still the same router
+
+
+def test_warm_up_reports_failures_instead_of_raising(monkeypatch, capsys):
+    from app.graph import deps
+
+    def boom():
+        raise FileNotFoundError("data/vectordb")
+
+    monkeypatch.setattr(deps, "get_router", boom)
+    monkeypatch.setattr("app.rag.router._get_reranker", lambda: None)
+    le.warm_up("legacy")
+    assert "warm-up: router failed (FileNotFoundError" in capsys.readouterr().err
+
+
+def test_full_dataset_completes_with_four_workers(monkeypatch, fresh_router):
+    """All 46 examples through the real langsmith evaluate() on 4 threads, cold start."""
+    langsmith = pytest.importorskip("langsmith")
+    from langsmith import schemas
+    from langsmith.evaluation import evaluate
+
+    monkeypatch.setenv("LANGSMITH_TRACING", "false")
+    monkeypatch.setattr(eval_rag, "_generate_answer", lambda q, ctx: "agah@ku.edu")
+    now = dt.datetime.now(dt.timezone.utc)
+    ds = uuid.uuid4()
+    data = [schemas.Example(id=uuid.uuid4(), dataset_id=ds, created_at=now, **e) for e in le.build_examples()]
+    client = langsmith.Client(api_key="offline", api_url="http://127.0.0.1:9")
+
+    done = {}
+
+    def run():
+        done["results"] = list(evaluate(
+            le.resolve_target("legacy"), data=data, evaluators=le.build_evaluators(judges=False),
+            upload_runs=False, client=client, max_concurrency=4,
+        ))
+
+    t = threading.Thread(target=run, daemon=True)
+    t.start()
+    t.join(60)
+    assert not t.is_alive(), "evaluate() stopped making progress"
+    agg = le.aggregate(done["results"])
+    assert agg["runs"] == 46 and agg["errors"] == 0
+    assert _SlowRouter.built == 1
