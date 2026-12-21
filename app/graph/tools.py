@@ -57,13 +57,16 @@ def _as_route_result(out: Optional[Dict[str, Any]], classification: Dict[str, An
     if not out:
         return empty_route_result(classification)
     results = out.get("results") or []
-    return {
+    route: RouteResult = {
         "results": results,
         "context": out.get("context") or "",
         "source": out.get("source") or "none",
         "query_info": out.get("query_info") or classification,
         "result_count": out.get("result_count", len(results)),
     }
+    if out.get("prebuilt_context"):
+        route["prebuilt_context"] = True
+    return route
 
 
 # Campus intents → (ChromaDB sources, n for top_results, n for complete_list, label).
