@@ -213,9 +213,17 @@ def find_faculty(
     research_area: Optional[str] = None,
     department: Optional[str] = None,
     limit: int = 8,
+    semantic_hits: Optional[Sequence[Dict[str, Any]]] = None,
 ) -> List[Dict[str, Any]]:
-    """Faculty rows by name (every name word must match), or by research area
-    (full-text over research interests), optionally within one department."""
+    """Faculty rows by name (every name word must match), or by research area,
+    optionally within one department.
+
+    A research-area search is full-text over research interests. When the caller
+    passes semantic_hits (people from the faculty vector search, best first, each
+    with "email" and/or "name"), they are matched to rows here and the two ranked
+    lists are merged with reciprocal rank fusion, so "cybersecurity" also finds
+    people listed only under "security". This module still makes no network calls:
+    the vector search runs in app/structured/semantic.py."""
     limit = max(1, min(int(limit or 8), 25))
     dept_sql, dept_params = _dept_filter(department)
     cols = ", ".join("f." + c.strip() for c in _FACULTY_COLUMNS.split(","))
@@ -238,16 +246,80 @@ def find_faculty(
                 [f"%{longest}%"] + dept_params + [limit],
             )
     match = _fts_query(research_area)
-    if match:
+    if match and not semantic_hits:
         sql = (
             f"SELECT {cols} FROM faculty_fts JOIN faculty f ON f.id = faculty_fts.rowid "
             f"WHERE faculty_fts MATCH ?{dept_sql} ORDER BY bm25(faculty_fts, 0.0, 5.0, 0.0) LIMIT ?"
         )
         return _rows(sql, [match] + dept_params + [limit])
+    if research_area and semantic_hits:
+        return _hybrid_faculty(match, semantic_hits, cols, dept_sql, dept_params, limit)
     if dept_sql:
         return _rows(f"SELECT {cols} FROM faculty f WHERE 1{dept_sql} ORDER BY f.name LIMIT ?", dept_params + [limit])
     return []
 
+
+
+RRF_K = 60  # the usual reciprocal-rank-fusion constant; not tuned on any eval
+_FUSION_POOL = 50
+
+
+def _semantic_ranks(hits: Sequence[Dict[str, Any]], dept_sql: str, dept_params: List[str]) -> Dict[int, int]:
+    """Row id -> rank (0 = best) for vector-search hits, matched by email, else by
+    exact name. A person listed in two departments matches both rows."""
+    ranks: Dict[int, int] = {}
+    conn = connect()
+    try:
+        for rank, hit in enumerate(hits):
+            email = _clean(hit.get("email")).lower()
+            name = _clean(hit.get("name")).lower()
+            ids: List[int] = []
+            if email:
+                ids = [r[0] for r in conn.execute(
+                    f"SELECT f.id FROM faculty f WHERE lower(f.email) = ?{dept_sql}", [email] + dept_params)]
+            if not ids and name:
+                ids = [r[0] for r in conn.execute(
+                    f"SELECT f.id FROM faculty f WHERE lower(f.name) = ?{dept_sql}", [name] + dept_params)]
+            for i in ids:
+                ranks.setdefault(i, rank)
+    finally:
+        conn.close()
+    return ranks
+
+
+def _hybrid_faculty(match: Optional[str], hits: Sequence[Dict[str, Any]], cols: str,
+                    dept_sql: str, dept_params: List[str], limit: int) -> List[Dict[str, Any]]:
+    keyword: Dict[int, int] = {}
+    if match:
+        sql = (
+            f"SELECT f.id FROM faculty_fts JOIN faculty f ON f.id = faculty_fts.rowid "
+            f"WHERE faculty_fts MATCH ?{dept_sql} ORDER BY bm25(faculty_fts, 0.0, 5.0, 0.0) LIMIT ?"
+        )
+        conn = connect()
+        try:
+            for rank, (row_id,) in enumerate(conn.execute(sql, [match] + dept_params + [_FUSION_POOL])):
+                keyword[row_id] = rank
+        finally:
+            conn.close()
+    semantic = _semantic_ranks(hits, dept_sql, dept_params)
+    big = len(keyword) + len(semantic) + 1
+
+    def key(row_id: int) -> Tuple[float, int, int]:
+        score = sum(1.0 / (RRF_K + 1 + r[row_id]) for r in (keyword, semantic) if row_id in r)
+        return (-score, keyword.get(row_id, big), semantic.get(row_id, big))
+
+    order = sorted(set(keyword) | set(semantic), key=key)[:limit]
+    if not order:
+        return []
+    marks = ",".join("?" for _ in order)
+    rows = {r["_id"]: r for r in _rows(f"SELECT f.id AS _id, {cols} FROM faculty f WHERE f.id IN ({marks})", order)}
+    out = []
+    for row_id in order:
+        row = rows[row_id]
+        row.pop("_id")
+        row["matched_by"] = "+".join(n for n, r in (("keyword", keyword), ("semantic", semantic)) if row_id in r)
+        out.append(row)
+    return out
 
 # ── tuition ───────────────────────────────────────────────────────────────────
 
