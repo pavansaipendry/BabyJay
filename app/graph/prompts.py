@@ -293,6 +293,7 @@ PROMPT_VARIANT_SPECS: Dict[str, Dict[str, str]] = {
     "cot":          {"router": "regex + zero-shot LLM fallback", "splitter": "regex + chain-of-thought LLM",  "runtime": "graph"},
     "few_shot_cot": {"router": "regex + few-shot LLM fallback",  "splitter": "regex + chain-of-thought LLM",  "runtime": "graph"},
     "react":        {"router": "ReAct agent picks tools",        "splitter": "ReAct agent",                   "runtime": "react_agent"},
+    "agentic":      {"router": "Haiku picks exact-lookup tools", "splitter": "parallel tool calls per part", "runtime": "agentic"},
 }
 assert set(PROMPT_VARIANT_SPECS) == set(PROMPT_VARIANTS), "keep in step with config.PROMPT_VARIANTS"
 
@@ -309,9 +310,19 @@ def uses_react_agent(variant: str) -> bool:
     return variant == "react"
 
 
+def uses_agentic(variant: str) -> bool:
+    return variant == "agentic"
+
+
 def _digest(*parts: Any) -> str:
     blob = json.dumps(parts, sort_keys=True, ensure_ascii=False).encode()
     return hashlib.sha256(blob).hexdigest()[:12]
+
+
+def _agentic_digest() -> str:
+    # Imported lazily: agentic.py imports this module.
+    from app.graph.agentic import ANSWER_RULES, SELECTOR_SYSTEM_PROMPT
+    return _digest(SELECTOR_SYSTEM_PROMPT, ANSWER_RULES)
 
 
 def prompt_versions() -> Dict[str, str]:
@@ -321,6 +332,7 @@ def prompt_versions() -> Dict[str, str]:
         "router_few_shot": _digest(ROUTER_SYSTEM_PROMPT, ROUTER_FEW_SHOT_EXAMPLES),
         "decompose_cot": _digest(DECOMPOSE_COT_PROMPT, DECOMPOSE_FEW_SHOT_EXAMPLES),
         "react": _digest(REACT_SYSTEM_PROMPT),
+        "agentic": _agentic_digest(),
     }
 
 
@@ -337,4 +349,6 @@ def variant_metadata(variant: str) -> Dict[str, Any]:
         used["decompose_cot"] = versions["decompose_cot"]
     if uses_react_agent(variant):
         used["react"] = versions["react"]
+    if uses_agentic(variant):
+        used["agentic"] = versions["agentic"]
     return {"variant": variant, **PROMPT_VARIANT_SPECS[variant], "prompt_versions": used}

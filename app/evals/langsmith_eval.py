@@ -19,8 +19,8 @@ Targets (each one is its own experiment on the same dataset, compared side by si
                     one router per process and also returns the ranked results, which
                     ask_babyjay() drops and the retrieval metrics need.
 "graph:<variant>"   app.graph.graph.ask(variant=...) for each of config.PROMPT_VARIANTS
-                    (baseline, few_shot, cot, few_shot_cot, react; graph.ask hands
-                    "react" to the ReAct agent)
+                    (baseline, few_shot, cot, few_shot_cot, react, agentic; graph.ask
+                    hands "react" to the ReAct agent and "agentic" to app.graph.agentic)
 All return answer, context, source, results. Experiment metadata records the
 target, variant, model ids and git sha.
 
@@ -378,14 +378,19 @@ def check_target_ready(target: str) -> None:
     if variant is None:
         return
     try:
-        if variant == "react":
+        if variant == "agentic":
+            from app.graph.agentic import build_agentic_graph
+            from app.structured import store
+            store.connect().close()   # builds data/structured/babyjay.db if it is missing
+            build_agentic_graph()
+        elif variant == "react":
             from app.graph.agent import build_react_agent
             build_react_agent()
         else:
             from app.graph.deps import default_deps
             from app.graph.graph import build_graph
             build_graph(default_deps(variant))
-    except NotImplementedError as e:
+    except (NotImplementedError, FileNotFoundError) as e:
         raise RuntimeError(f"{target} is not ready: {e}") from e
 
 
@@ -426,6 +431,11 @@ def warm_up(target: str) -> None:
             if variant == "react":
                 from app.graph.agent import _default_agent
                 _default_agent()
+            elif variant == "agentic":
+                from app.graph.agentic import _default_graph
+                from app.structured import store
+                store.connect().close()
+                _default_graph()
             else:
                 from app.graph.graph import _graph_for
                 _graph_for(variant)
@@ -479,6 +489,8 @@ def experiment_metadata(target: str, judges: bool = True) -> Dict[str, Any]:
     else:
         meta["answer_model"] = config.ANSWER_MODEL
         meta["fast_model"] = config.FAST_MODEL
+        if variant == "agentic":
+            meta["selector_model"] = config.SELECTOR_MODEL
     return meta
 
 

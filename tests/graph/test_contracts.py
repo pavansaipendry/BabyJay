@@ -45,7 +45,7 @@ def test_fake_tools_record_calls_and_honour_empty_for():
 def test_prompt_variants_are_known():
     from app.graph.config import DEFAULT_VARIANT, PROMPT_VARIANTS
     assert DEFAULT_VARIANT in PROMPT_VARIANTS
-    assert {"baseline", "few_shot", "cot", "few_shot_cot", "react"} == set(PROMPT_VARIANTS)
+    assert {"baseline", "few_shot", "cot", "few_shot_cot", "react", "agentic"} == set(PROMPT_VARIANTS)
 
 
 def test_tools_accept_a_missing_classification_for_the_react_agent():

@@ -53,6 +53,8 @@ CLIENT_TIMEOUT = 120.0
 # Use the Anthropic client for the judge
 import anthropic
 
+from app.llm_clients import anthropic_client
+
 # ── QA Dataset ────────────────────────────────────────────────────────────────
 # fmt: off
 QA_PAIRS: List[Dict[str, Any]] = [
@@ -525,7 +527,7 @@ def ask_babyjay(question: str) -> Dict[str, Any]:
 
 def _generate_answer(question: str, context: str) -> str:
     """Generate an answer using Claude with the retrieved context."""
-    client = anthropic.Anthropic(timeout=CLIENT_TIMEOUT)
+    client = anthropic_client(timeout=CLIENT_TIMEOUT)
 
     system = (
         "You are BabyJay, a helpful assistant for the University of Kansas. "
@@ -551,7 +553,7 @@ def _judge(prompt: str) -> Dict[str, Any]:
     Call Claude as the judge. Returns a dict with at minimum a 'score' key (0.0–1.0)
     and an 'explanation' key.
     """
-    client = anthropic.Anthropic(timeout=CLIENT_TIMEOUT)
+    client = anthropic_client(timeout=CLIENT_TIMEOUT)
     response = client.messages.create(
         model=JUDGE_MODEL,
         max_tokens=256,

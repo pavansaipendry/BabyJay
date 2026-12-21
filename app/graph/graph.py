@@ -40,7 +40,8 @@ build_graph(deps=None)                           compiled graph; deps defaults t
 run_turn(graph, question, history=None, config=None)
                                                  one turn on a compiled graph → GraphOutput
 ask(question, history=None, variant="baseline")  one turn with real deps → GraphOutput;
-                                                 variant="react" delegates to agent.ask_react
+                                                 variant="react" delegates to agent.ask_react,
+                                                 variant="agentic" to agentic.ask_agentic
 """
 
 import re
@@ -71,7 +72,8 @@ from app.rag.router import QueryRouter
 # ── variant switches ─────────────────────────────────────────────────────────
 FEW_SHOT_VARIANTS = frozenset({"few_shot", "few_shot_cot"})
 COT_VARIANTS = frozenset({"cot", "few_shot_cot"})
-GRAPH_VARIANTS = tuple(v for v in PROMPT_VARIANTS if v != "react")
+# react and agentic run their own graphs (agent.py, agentic.py), not this one.
+GRAPH_VARIANTS = tuple(v for v in PROMPT_VARIANTS if v not in ("react", "agentic"))
 
 # QueryClassifier.classify() asks its LLM below this regex confidence; the
 # few_shot variants swap that LLM call for chains.classify at the same threshold.
@@ -183,11 +185,44 @@ def _merged(state: BabyJayState) -> RouteResult:
     return _DECOMPOSER.merge_sub_results(results)
 
 
-def _invoke_or(chain, payload: Dict[str, Any], config: RunnableConfig, fallback: str) -> str:
+def _invoke_or(chain, payload: Dict[str, Any], config: Optional[RunnableConfig], fallback: str) -> str:
     try:
         return chain.invoke(payload, config) or fallback
     except Exception:
         return fallback
+
+
+def classify_turn(question: str, history: Optional[List[Message]] = None) -> str:
+    """The guard: "rag", or the canned kind (greeting / about / off_topic / invalid).
+
+    Same checks, in the same order, as BabyJayChat.ask(). Shared with the agentic variant.
+    """
+    question = (question or "").strip()
+    history = history or []
+    chat = _chat_view(history)
+    if not question or not chat._validate_query(question):
+        return "invalid"
+    # Follow-ups skip greeting/about/off-topic ("his number?" starts with "hi").
+    if not _is_followup(question, history):
+        if chat._is_greeting(question):
+            return "greeting"
+        if chat._is_about_bot(question):
+            return "about"
+        if chat._is_off_topic(question):
+            return "off_topic"
+    return "rag"
+
+
+def canned_answer(kind: Optional[str], question: str, chains, config: Optional[RunnableConfig] = None) -> str:
+    """The reply for a non-rag turn kind (greeting and about go through their chains)."""
+    question = (question or "").strip()
+    if kind == "greeting":
+        return _invoke_or(chains.greeting, {"question": question}, config, GREETING_FALLBACK)
+    if kind == "about":
+        return _invoke_or(chains.about, {"question": question}, config, ABOUT_FALLBACK)
+    if kind == "off_topic":
+        return OFF_TOPIC_REPLY
+    return EMPTY_REPLY if not question else INVALID_REPLY
 
 
 class _BranchInput(TypedDict):
@@ -274,32 +309,10 @@ def build_graph(deps: Optional[GraphDeps] = None):
     # ── nodes ──
 
     def guard(state: BabyJayState) -> Dict[str, Any]:
-        question = (state.get("question") or "").strip()
-        history = state.get("history") or []
-        chat = _chat_view(history)
-        if not question or not chat._validate_query(question):
-            return {"response_kind": "invalid"}
-        # Follow-ups skip greeting/about/off-topic ("his number?" starts with "hi").
-        if not _is_followup(question, history):
-            if chat._is_greeting(question):
-                return {"response_kind": "greeting"}
-            if chat._is_about_bot(question):
-                return {"response_kind": "about"}
-            if chat._is_off_topic(question):
-                return {"response_kind": "off_topic"}
-        return {"response_kind": "rag"}
+        return {"response_kind": classify_turn(state.get("question") or "", state.get("history") or [])}
 
     def canned_reply(state: BabyJayState, config: RunnableConfig) -> Dict[str, Any]:
-        kind = state.get("response_kind")
-        question = (state.get("question") or "").strip()
-        if kind == "greeting":
-            answer = _invoke_or(chains.greeting, {"question": question}, config, GREETING_FALLBACK)
-        elif kind == "about":
-            answer = _invoke_or(chains.about, {"question": question}, config, ABOUT_FALLBACK)
-        elif kind == "off_topic":
-            answer = OFF_TOPIC_REPLY
-        else:
-            answer = EMPTY_REPLY if not question else INVALID_REPLY
+        answer = canned_answer(state.get("response_kind"), state.get("question") or "", chains, config)
         return {"answer": answer, "context": "", "source": "none", "sub_queries": []}
 
     def rewrite(state: BabyJayState, config: RunnableConfig) -> Dict[str, Any]:
@@ -473,6 +486,9 @@ def ask(
     if variant == "react":
         from app.graph.agent import ask_react
         return ask_react(question, history)
+    if variant == "agentic":
+        from app.graph.agentic import ask_agentic
+        return ask_agentic(question, history)
     config: RunnableConfig = {
         "run_name": f"babyjay:{variant}",
         "tags": ["babyjay", variant],

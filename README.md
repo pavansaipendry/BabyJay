@@ -474,6 +474,17 @@ Each variant is a value of `PROMPT_VARIANTS` in `app/graph/config.py`:
 | `cot` | regex classifier with its own LLM fallback | regex, then the chain-of-thought chain | fixed graph |
 | `few_shot_cot` | few-shot | chain-of-thought | fixed graph |
 | `react` | none, the agent picks tools | none, the agent decides | ReAct agent |
+| `agentic` | Haiku picks exact-lookup tools | parallel tool calls, one or more per part | agentic RAG (`app/graph/agentic.py`) |
+
+### Agentic RAG with exact lookups
+
+Much of the data is tabular: course credits and prerequisites, tuition per credit hour, housing prices, faculty emails and offices, calendar dates. Similarity search over embedded chunks handles that poorly, especially for two-part questions, where the top 5 fill up with one topic. The `agentic` variant answers those from exact rows instead:
+
+1. `python -m app.structured.build_db` loads `courses/all_courses.json`, `all_faculty_combined.json`, `tuition/tuition_fees.json`, `housing/housing.json` and `academic_calendar/academic_calendar.json` into `data/structured/babyjay.db` (SQLite, with FTS5 indexes for topic search). Text is NFKC-normalized, so `EECS\u00a0348` is stored as `EECS 348`. The first query rebuilds the database automatically when it is missing or older than its JSON sources.
+2. `app/graph/lookup_tools.py` exposes `lookup_course`, `find_faculty`, `get_tuition`, `get_housing` and `get_academic_dates` over it, plus `search_knowledge_base`, which wraps the existing hybrid retrieval and reranker for everything that isn't a table. `get_tuition` itemizes tuition plus mandatory fees for a given number of credit hours, and `lookup_course` can return a course's whole prerequisite chain.
+3. In `app/graph/agentic.py`, Haiku (`SELECTOR_MODEL`) sees the tools and calls one or more per part of the question, in one turn; the calls run in parallel. It plans again only when a call returns no rows or fails (at most 3 turns and 8 calls). Sonnet then answers from the rows, using the production system prompt plus a short rule to answer every part.
+
+Both system prompts and the tool list carry `cache_control`, and `ask_agentic()` returns `usage` (tokens, cache reads and writes per model) so caching can be checked. Anthropic only caches a prefix above a per-model minimum: 4,096 tokens on Haiku 4.5 and 1,024 on Sonnet 4.6. Today the selector prefix is about 2,600 tokens and the answer system prompt about 770, so the cache does not engage on these two models. It does on models with a lower minimum, or once the prompts grow past it.
 
 ### Running the graph
 
@@ -488,7 +499,7 @@ out = ask("Who teaches EECS 738 and how many seats are left?", variant="few_shot
 print(out["answer"])
 ```
 
-`ask()` takes an optional `history` list of `{"role", "content"}` messages and returns the answer together with the retrieved context, the source and the ranked results. `variant="react"` runs the ReAct agent instead of the fixed graph.
+`ask()` takes an optional `history` list of `{"role", "content"}` messages and returns the answer together with the retrieved context, the source and the ranked results. `variant="react"` runs the ReAct agent instead of the fixed graph, and `variant="agentic"` the agentic RAG variant (build its database first with `python -m app.structured.build_db`, or let the first query build it).
 
 ### Environment variables
 
@@ -502,6 +513,8 @@ Add these to the same `.env` as the main app:
 | `LANGSMITH_TRACING` | tracing | `true` to send traces. The eval runner turns it on by default when the API key is set |
 | `LANGSMITH_PROJECT` | tracing | Defaults to `babyjay-langgraph` |
 | `BABYJAY_LIVE_LOOKUP` | live seats tool | `0` turns off the classes.ku.edu lookup (default on) |
+| `BABYJAY_SELECTOR_MODEL` | `agentic` variant | Model that picks the tools (default: the Haiku model above) |
+| `BABYJAY_STRUCTURED_DB` | `agentic` variant | Path of the structured database (default `data/structured/babyjay.db`) |
 
 The graph and the evals also need the local `data/` folder (ChromaDB and the JSON indexes), which is not in the repo.
 
@@ -511,6 +524,7 @@ The 46 question and answer pairs in `app/scripts/eval_rag.py` are uploaded as th
 
 - `legacy`: the current production router pipeline
 - `graph:baseline`, `graph:few_shot`, `graph:cot`, `graph:few_shot_cot`, `graph:react`: the LangGraph port with each prompt variant
+- `graph:agentic`: the agentic RAG variant over the structured lookup tools
 
 Every experiment is scored by the same evaluators:
 
@@ -539,25 +553,28 @@ The command exits with code 1 when mean entity precision drops below 0.93 (chang
 
 ### Results
 
-> **Placeholder.** These cells are filled in from `python -m app.evals.langsmith_eval --summary` after running the experiments on a machine with the keys and `data/`. No numbers below are measured yet.
+> The `legacy` and `graph:agentic` rows were measured on 2026-12-21, in the same session, on all 46 questions with the unchanged judges (experiments `babyjay-legacy-929438d1` and `babyjay-graph-agentic-7ca5f3fe`, live lookup off). The other rows are still to be filled in from `python -m app.evals.langsmith_eval --summary`.
 
 | Target | Entity precision | Precision@5 | Recall@5 | MRR | Groundedness | Correctness |
 |--------|------------------|-------------|----------|-----|--------------|-------------|
-| `legacy` | _TBD_ | _TBD_ | _TBD_ | _TBD_ | _TBD_ | _TBD_ |
+| `legacy` | 0.93 | 0.49 | 0.89 | 0.79 | 0.74 | 0.63 |
+| `graph:agentic` | 1.00 | 0.72 | 1.00 | 0.95 | 0.65 | 0.79 |
 | `graph:baseline` | _TBD_ | _TBD_ | _TBD_ | _TBD_ | _TBD_ | _TBD_ |
 | `graph:few_shot` | _TBD_ | _TBD_ | _TBD_ | _TBD_ | _TBD_ | _TBD_ |
 | `graph:cot` | _TBD_ | _TBD_ | _TBD_ | _TBD_ | _TBD_ | _TBD_ |
 | `graph:few_shot_cot` | _TBD_ | _TBD_ | _TBD_ | _TBD_ | _TBD_ | _TBD_ |
 | `graph:react` | _TBD_ | _TBD_ | _TBD_ | _TBD_ | _TBD_ | _TBD_ |
 
+The groundedness judge reads only the first 1,500 characters of the context. Agentic contexts hold one block per lookup (up to 10,000 characters), so on two-part questions the rows the answer cites often sit past that window. Re-judging with the full context, as a diagnostic outside the eval, gives 0.91 for `graph:agentic` and 0.97 for `legacy`.
+
 ### Offline tests and CI
 
 ```bash
 pip install -r requirements-langgraph.txt
-pytest tests/graph tests/evals -q
+pytest tests/graph tests/evals tests/structured -q
 ```
 
-These tests use the fakes in `tests/graph/fakes.py` and need no API keys, network or `data/`. GitHub Actions runs them on every push and pull request (`.github/workflows/langgraph.yml`). The LangSmith experiments are not run in CI because they call paid APIs and need the local `data/` folder.
+These tests use the fakes in `tests/graph/fakes.py` (and, for `tests/structured`, a small database built from fixture JSON) and need no API keys, network or `data/`. GitHub Actions runs them on every push and pull request (`.github/workflows/langgraph.yml`). The LangSmith experiments are not run in CI because they call paid APIs and need the local `data/` folder.
 
 ## 🔄 Data Pipeline
 

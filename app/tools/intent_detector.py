@@ -145,7 +145,8 @@ class LiveCourseIntentDetector:
         if OPENAI_AVAILABLE:
             api_key = os.getenv("OPENAI_API_KEY")
             if api_key:
-                self.client = OpenAI(api_key=api_key)
+                from app.llm_clients import openai_client
+                self.client = openai_client(api_key=api_key)
                 self._load_or_compute_intent_embeddings()
             else:
                 if self.debug:
