@@ -14,6 +14,8 @@ from datetime import datetime
 from typing import Optional, List, Dict, Tuple
 
 import anthropic
+
+from app.llm_clients import anthropic_client
 from app.rag.router import QueryRouter
 from app.rag.rlhf_optimizer import RLHFOptimizer
 from app.rag.context_builder import ContextBuilder
@@ -190,7 +192,7 @@ class ConversationStore:
 
 class BabyJayChat:
     def __init__(self, session_id: Optional[str] = None, use_redis: bool = True, debug: bool = False):
-        self.client = anthropic.Anthropic(api_key=ANTHROPIC_API_KEY)
+        self.client = anthropic_client(api_key=ANTHROPIC_API_KEY)
         self.router = QueryRouter()
         self.context_builder = ContextBuilder()
         self.session_id = session_id or str(uuid.uuid4())

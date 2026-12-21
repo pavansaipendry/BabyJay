@@ -3,9 +3,9 @@
 OpenAI Embeddings for ChromaDB - No PyTorch needed!
 """
 import os
-from openai import OpenAI
+from app.llm_clients import openai_client
 
-client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
+client = openai_client(api_key=os.getenv("OPENAI_API_KEY"))
 
 class OpenAIEmbeddingFunction:
     """

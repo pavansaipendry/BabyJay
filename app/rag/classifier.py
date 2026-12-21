@@ -14,12 +14,14 @@ import json
 from typing import Dict, Any, Optional, List
 import anthropic
 
+from app.llm_clients import anthropic_client
+
 
 class QueryClassifier:
     """Classifies queries to determine intent and extract entities."""
 
     def __init__(self):
-        self.client = anthropic.Anthropic(api_key=os.getenv("ANTHROPIC_API_KEY"))
+        self.client = anthropic_client(api_key=os.getenv("ANTHROPIC_API_KEY"))
         
         # Common subject codes at KU (for course detection)
         self.subject_codes = {
