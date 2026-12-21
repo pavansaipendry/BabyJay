@@ -310,6 +310,7 @@ def test_run_experiment_wires_dataset_evaluators_and_metadata():
     assert md["target"] == "graph:few_shot" and md["variant"] == "few_shot"
     assert md["answer_model"] == config.ANSWER_MODEL and md["fast_model"] == config.FAST_MODEL
     assert md["judge_model"] == eval_rag.JUDGE_MODEL and md["git_sha"]
+    assert md["groundedness_context"] == "full"
 
 
 def test_aggregate_means_and_errors():

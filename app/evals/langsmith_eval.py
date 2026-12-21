@@ -483,6 +483,7 @@ def experiment_metadata(target: str, judges: bool = True) -> Dict[str, Any]:
         "top_k": TOP_K,
         "judges": judges,
         "judge_model": eval_rag.JUDGE_MODEL,
+        "groundedness_context": eval_rag.GROUNDEDNESS_CONTEXT,
     }
     if variant is None:
         meta["answer_model"] = eval_rag.CHAT_MODEL
