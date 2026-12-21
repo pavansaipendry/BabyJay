@@ -57,8 +57,10 @@ from __future__ import annotations
 
 import argparse
 import datetime as _dt
+import faulthandler
 import os
 import re
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -376,6 +378,65 @@ def check_target_ready(target: str) -> None:
         raise RuntimeError(f"{target} is not ready: {e}") from e
 
 
+def warm_up(target: str) -> None:
+    """Build everything the target loads lazily, once, on the calling thread.
+
+    evaluate() runs the target on max_concurrency worker threads. Left cold, all
+    of them hit the first example together and race to build the QueryRouter,
+    ChromaDB, the OpenAI-backed live-intent detector and the cross-encoder
+    reranker (first import of torch + transformers). That race deadlocked the
+    run after its first example. Doing it here, before any worker starts, means
+    the workers only ever see finished objects. Failures are reported and left
+    for the per-example runs to surface, as before.
+    """
+    variant = _parse_target(target)
+    steps: List[Tuple[str, Callable[[], Any]]] = []
+
+    def router() -> None:
+        from app.graph.deps import get_router
+        get_router().vector_retriever
+
+    def reranker() -> None:
+        from app.rag.router import _get_reranker
+        _get_reranker()
+
+    steps += [("router", router), ("reranker", reranker)]
+    if variant is not None:
+        def rlhf() -> None:
+            from app.graph.chains import _rlhf_optimizer
+            _rlhf_optimizer()
+
+        def live_intent() -> None:
+            if config.live_lookup_enabled():
+                from app.tools.intent_detector import get_live_course_detector
+                get_live_course_detector()
+
+        def compiled() -> None:
+            if variant == "react":
+                from app.graph.agent import _default_agent
+                _default_agent()
+            else:
+                from app.graph.graph import _graph_for
+                _graph_for(variant)
+
+        steps += [("rlhf optimizer", rlhf), ("live intent detector", live_intent), (target, compiled)]
+
+    for name, step in steps:
+        try:
+            step()
+        except Exception as e:
+            print(f"  warm-up: {name} failed ({type(e).__name__}: {e})", file=sys.stderr)
+
+
+def _enable_stack_dumps() -> None:
+    """`kill -USR1 <pid>` prints every thread's stack, for when a run stops moving."""
+    if hasattr(signal, "SIGUSR1"):
+        try:
+            faulthandler.register(signal.SIGUSR1, all_threads=True)
+        except Exception:
+            pass  # not on the main thread, or stderr has no file descriptor (pytest capture)
+
+
 # ── Experiments ───────────────────────────────────────────────────────────────
 
 def _git_sha() -> str:
@@ -545,6 +606,7 @@ def main(argv: Optional[List[str]] = None, client: Any = None) -> int:
         print("LANGSMITH_API_KEY is not set (put it in your environment or .env).", file=sys.stderr)
         return 2
     enable_tracing()
+    _enable_stack_dumps()
     client = _get_client(client)
 
     if args.upload:
@@ -560,6 +622,7 @@ def main(argv: Optional[List[str]] = None, client: Any = None) -> int:
             exit_code = 1
             continue
         print(f"\n=== {target} ===")
+        warm_up(target)
         results = run_experiment(
             target,
             prefix=args.prefix,

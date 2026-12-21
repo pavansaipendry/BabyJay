@@ -46,6 +46,9 @@ load_dotenv()  # Must load before any ChromaDB/OpenAI imports
 JUDGE_MODEL = "claude-sonnet-4-6"          # evaluator LLM
 CHAT_MODEL  = "claude-sonnet-4-6"          # model under test (via BabyJay chat)
 OUTPUT_DIR  = project_root / "eval_results"
+# The SDK default is a 10 minute read timeout, retried twice: one stalled request
+# could freeze an eval worker for half an hour with nothing on screen.
+CLIENT_TIMEOUT = 120.0
 
 # Use the Anthropic client for the judge
 import anthropic
@@ -522,7 +525,7 @@ def ask_babyjay(question: str) -> Dict[str, Any]:
 
 def _generate_answer(question: str, context: str) -> str:
     """Generate an answer using Claude with the retrieved context."""
-    client = anthropic.Anthropic()
+    client = anthropic.Anthropic(timeout=CLIENT_TIMEOUT)
 
     system = (
         "You are BabyJay, a helpful assistant for the University of Kansas. "
@@ -548,7 +551,7 @@ def _judge(prompt: str) -> Dict[str, Any]:
     Call Claude as the judge. Returns a dict with at minimum a 'score' key (0.0–1.0)
     and an 'explanation' key.
     """
-    client = anthropic.Anthropic()
+    client = anthropic.Anthropic(timeout=CLIENT_TIMEOUT)
     response = client.messages.create(
         model=JUDGE_MODEL,
         max_tokens=256,

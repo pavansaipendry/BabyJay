@@ -12,6 +12,7 @@ Usage:
 
 import os
 import re
+import threading
 import json
 import numpy as np
 from typing import Optional, Dict, List, Tuple
@@ -409,19 +410,27 @@ class LiveCourseIntentDetector:
 # ==================== CONVENIENCE FUNCTION ====================
 
 _detector_instance: Optional[LiveCourseIntentDetector] = None
+_detector_lock = threading.Lock()
 
 def detect_live_course_intent(query: str, debug: bool = False) -> Dict:
     """
     Convenience function for detecting live course intent.
     Uses a singleton detector instance.
     """
+    detector = get_live_course_detector(debug)
+    detector.debug = debug
+    return detector.detect(query)
+
+
+def get_live_course_detector(debug: bool = False) -> LiveCourseIntentDetector:
+    """The shared detector. Built once, under a lock: its __init__ embeds the
+    intent anchor phrases, and concurrent callers must not all do that."""
     global _detector_instance
-    
     if _detector_instance is None:
-        _detector_instance = LiveCourseIntentDetector(debug=debug)
-    
-    _detector_instance.debug = debug
-    return _detector_instance.detect(query)
+        with _detector_lock:
+            if _detector_instance is None:
+                _detector_instance = LiveCourseIntentDetector(debug=debug)
+    return _detector_instance
 
 
 # ==================== CLI FOR TESTING ====================
