@@ -598,14 +598,21 @@ Respond with JSON only:
     return _judge(prompt)
 
 
+GROUNDEDNESS_CONTEXT = "full"  # recorded in experiment metadata; was the first 1500 characters
+
+
 def eval_groundedness(question: str, context: str, answer: str) -> Dict[str, Any]:
-    """Evaluator 2: Is the answer grounded in the retrieved context?"""
+    """Evaluator 2: Is the answer grounded in the retrieved context?
+
+    The judge reads the whole retrieved context. It used to read only the first
+    1500 characters, so a claim supported further down was scored as unsupported.
+    """
     prompt = f"""Evaluate whether the answer is grounded in the provided context (not hallucinated).
 
 Question: {question}
 
 Retrieved Context:
-{context[:1500]}
+{context}
 
 Answer:
 {answer}
