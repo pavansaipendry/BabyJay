@@ -63,6 +63,7 @@ import re
 import signal
 import subprocess
 import sys
+import unicodedata
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
@@ -234,9 +235,19 @@ def _flatten_text(value: Any, _depth: int = 0) -> str:
     return ""
 
 
+def _normalize(text: str) -> str:
+    """NFKC, so scraped no-break / narrow spaces ("EECS\u00a0348") read as plain spaces.
+
+    The KU catalog data is full of U+00A0 between subject and number while the
+    entity_check regexes (and Claude's answers) use a normal space, so without this
+    a correctly retrieved course scored 0 on precision@5, recall@5 and MRR.
+    """
+    return unicodedata.normalize("NFKC", text)
+
+
 def result_matches(result: Any, pattern: str) -> bool:
     """Does one retrieved result contain the expected entity? Same regex flags as eval_entity_precision."""
-    return bool(pattern) and re.search(pattern, _flatten_text(result), re.IGNORECASE) is not None
+    return bool(pattern) and re.search(pattern, _normalize(_flatten_text(result)), re.IGNORECASE) is not None
 
 
 def retrieval_scores(results: Sequence[Any], pattern: str, k: int = TOP_K) -> Dict[str, Optional[float]]:

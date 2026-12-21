@@ -23,6 +23,7 @@ Note on environment:
 """
 
 import sys
+import threading
 import types
 from functools import lru_cache
 from typing import List, Dict
@@ -30,6 +31,12 @@ from typing import List, Dict
 MODEL_NAME = "cross-encoder/ms-marco-MiniLM-L-6-v2"
 _MAX_CANDIDATES = 20  # Beyond this, marginal gain is negligible
 _PASSAGE_CHAR_LIMIT = 800  # ~200 tokens; cross-encoders cap at 512 tokens
+
+# The model is built once by app.rag.router._get_reranker(), under its lock. Inference
+# is shared by every caller, though, and the fast tokenizer is not thread-safe: two
+# threads padding/truncating at once raise "Already borrowed". The LangSmith eval runs
+# 4 workers, so batches go through one at a time (a batch takes milliseconds).
+_INFER_LOCK = threading.Lock()
 
 
 def _patch_torch_dynamo() -> None:
@@ -115,7 +122,7 @@ class Reranker:
             pairs.append((query, passage))
 
         # Single batched forward pass — no gradient needed
-        with torch.no_grad():
+        with _INFER_LOCK, torch.no_grad():
             inputs = self._tokenizer(
                 pairs,
                 padding=True,

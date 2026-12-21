@@ -153,6 +153,15 @@ def test_retrieval_scores_use_top_k_for_precision_but_full_list_for_mrr():
     assert s["mrr"] == pytest.approx(1 / 6)
 
 
+def test_retrieval_match_ignores_no_break_spaces_in_scraped_data():
+    # R10: the catalog stores "EECS\u00a0348"; the regex and the answer use a plain space.
+    course = {"course_code": "EECS 581", "credits": 3, "prerequisites": "EECS\u00a0348, EECS\u00a0330"}
+    assert le.result_matches(course, r"\b3\b.*credit|EECS 348|EECS 330")
+    assert le.result_matches({"content": "EECS\u202f330"}, r"EECS 330")
+    s = le.retrieval_scores([course], r"EECS 348")
+    assert s == {"precision": 1.0, "recall": 1.0, "mrr": 1.0}
+
+
 def test_retrieval_scores_edge_cases():
     assert le.retrieval_scores([], r"x") == {"precision": 0.0, "recall": 0.0, "mrr": 0.0}
     assert le.retrieval_scores([{"content": "x"}], "") == {"precision": None, "recall": None, "mrr": None}
