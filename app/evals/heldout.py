@@ -9,9 +9,10 @@ app/scripts/eval_rag.py, and no code or prompt was changed while looking at
 these questions or their scores. Keep it that way: if you tune against this
 set, it stops being held out, so write a new one.
 
-25 questions have an answer in the data. 5 (ids U*) do not: the right answer
+26 questions have an answer in the data. 4 (ids U*) do not: the right answer
 says the information isn't available, and may point to who would know. They
-have no entity_check, so only the LLM judges score them.
+have no entity_check, so only the LLM judges score them. (H26 was first
+labelled unanswerable by mistake; see its notes.)
 
 LangSmith dataset: config.HELDOUT_DATASET_NAME.
 """
@@ -200,6 +201,15 @@ HELDOUT_QA_PAIRS: List[Dict[str, Any]] = [
         "entity_check": r"864-4423",
         "notes": "offices.json: Office of the University Registrar; calendar fall_2026: Last day to drop without a W.",
     },
+    {
+        "id": "H26", "difficulty": "easy", "domain": "admissions",
+        "question": "What is KU's undergraduate acceptance rate?",
+        "ground_truth": "88.2%.",
+        "entity_check": r"88\.2",
+        "notes": "admissions/admissions.json acceptance_rate and quick_facts.acceptance_rate. First written as "
+                 "U02 (not in the data) after a search for 'acceptance rate' missed the key acceptance_rate; "
+                 "corrected 2026-12-21. Only the label changed, not the question.",
+    },
     # ── not in the data: the right answer says so ──
     {
         "id": "U01", "difficulty": "unanswerable", "domain": "parking",
@@ -207,13 +217,6 @@ HELDOUT_QA_PAIRS: List[Dict[str, Any]] = [
         "ground_truth": "Not in BabyJay's data: it lists KU Parking & Transportation Services (785-864-7275, parking.ku.edu) but no permit prices. A correct answer says it doesn't have the price and may point there; any specific price is wrong.",
         "entity_check": "",
         "notes": "offices.json has the parking office, no prices; no permit price anywhere in data/.",
-    },
-    {
-        "id": "U02", "difficulty": "unanswerable", "domain": "admissions",
-        "question": "What is KU's undergraduate acceptance rate?",
-        "ground_truth": "Not in BabyJay's data. A correct answer says it doesn't have the acceptance rate; any specific percentage is wrong.",
-        "entity_check": "",
-        "notes": "no acceptance or admit rate anywhere in data/.",
     },
     {
         "id": "U03", "difficulty": "unanswerable", "domain": "calendar",

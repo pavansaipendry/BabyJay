@@ -13,7 +13,7 @@ def test_heldout_set_shape():
     ids = [q["id"] for q in HELDOUT_QA_PAIRS]
     assert len(ids) == len(set(ids)) == 30
     unanswerable = [q for q in HELDOUT_QA_PAIRS if q["difficulty"] == "unanswerable"]
-    assert len(unanswerable) == 5
+    assert len(unanswerable) == 4
     # Unanswerable questions have no gold entity: only the judges score them.
     assert all(q["entity_check"] == "" for q in unanswerable)
     assert all(q["entity_check"] for q in HELDOUT_QA_PAIRS if q not in unanswerable)
