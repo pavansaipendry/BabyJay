@@ -35,3 +35,28 @@ def test_qa_set_heldout_uploads_and_runs_on_its_own_dataset(monkeypatch):
     _, kw = client.evaluated[0]
     assert kw["data"] == config.HELDOUT_DATASET_NAME
     assert kw["metadata"]["dataset"] == config.HELDOUT_DATASET_NAME
+
+
+def test_ci_set_is_ten_easy_questions_from_the_46_and_none_held_out():
+    pairs = le.QA_SETS["ci"][1]()
+    assert [q["id"] for q in pairs] == list(config.CI_QA_IDS)
+    assert len(pairs) == 10 and all(q["difficulty"] == "easy" and q["entity_check"] for q in pairs)
+    assert not set(config.CI_QA_IDS) & {q["id"] for q in HELDOUT_QA_PAIRS}
+
+
+def test_qa_set_ci_gates_on_its_own_threshold(monkeypatch):
+    monkeypatch.setattr(le, "check_target_ready", lambda t: None)
+    monkeypatch.setattr(le, "warm_up", lambda t: None)
+    argv = ["--qa-set", "ci", "--upload", "--target", "graph:agentic", "--skip-judges",
+            "--min-entity-precision", str(config.MIN_CI_ENTITY_PRECISION)]
+    client = FakeEvalClient(entity_score=0.9)
+    assert le.main(argv, client=client) == 0
+    assert len(client.examples) == 10 and client.evaluated[0][1]["data"] == config.CI_DATASET_NAME
+    assert le.main(argv, client=FakeEvalClient(entity_score=0.8)) == 1
+
+
+def test_eval_smoke_workflow_runs_the_ci_set_and_skips_without_secrets():
+    from pathlib import Path
+    wf = (Path(__file__).resolve().parents[2] / ".github/workflows/eval-smoke.yml").read_text()
+    assert "--qa-set ci" in wf and "--skip-judges" in wf and "MIN_CI_ENTITY_PRECISION" in wf
+    assert "run=false" in wf          # missing secrets: notice, not failure

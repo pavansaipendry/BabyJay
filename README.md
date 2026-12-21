@@ -574,7 +574,17 @@ pip install -r requirements-langgraph.txt
 pytest tests/graph tests/evals tests/structured -q
 ```
 
-These tests use the fakes in `tests/graph/fakes.py` (and, for `tests/structured`, a small database built from fixture JSON) and need no API keys, network or `data/`. GitHub Actions runs them on every push and pull request (`.github/workflows/langgraph.yml`). The LangSmith experiments are not run in CI because they call paid APIs and need the local `data/` folder.
+These tests use the fakes in `tests/graph/fakes.py` (and, for `tests/structured`, a small database built from fixture JSON) and need no API keys, network or `data/`. GitHub Actions runs them on every push and pull request (`.github/workflows/langgraph.yml`). The full LangSmith experiments are not run in CI because they call paid APIs and need the local `data/` folder.
+
+### Eval smoke test (per pull request)
+
+`.github/workflows/eval-smoke.yml` runs a small eval on every pull request that changes `app/` or the requirements. It covers the 10 easy single-hop questions of the 46-question set (`config.CI_QA_IDS`, LangSmith dataset `babyjay-ci-10`), one target (`graph:agentic`, or the repository variable `BABYJAY_CI_EVAL_TARGET`), and no LLM judges. It fails when entity precision is below `config.MIN_CI_ENTITY_PRECISION` (0.9, so one miss in 10 is allowed). A run costs about $0.10-0.15. The held-out set is deliberately not used here, so it stays untuned.
+
+It needs four repository secrets: `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `LANGSMITH_API_KEY`, and `BABYJAY_DATA_URL`, a private download link to a gzipped tarball of `data/`. Because `data/` is not in git, make that tarball with `tar czf babyjay-data.tgz --exclude=data/raw data` and host it somewhere private. This repository is public, so a release asset would make the data public. Until all four secrets are set, the job reports a notice and passes. The same command runs locally:
+
+```bash
+python -m app.evals.langsmith_eval --qa-set ci --upload --target graph:agentic --skip-judges --min-entity-precision 0.9
+```
 
 ## 🔄 Data Pipeline
 
