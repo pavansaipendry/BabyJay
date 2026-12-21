@@ -300,7 +300,9 @@ def test_react_loop_calls_tools_then_answers_from_their_results():
     history = [{"role": "user", "content": "I'm a CS major"}, {"role": "assistant", "content": "Nice!"}]
     out: GraphOutput = agent_mod.ask_react("robotics profs and EECS 140?", history, agent=agent)
 
-    assert calls == [("search_faculty", "EECS professors robotics"), ("search_courses", "EECS 140")]
+    # The two tool calls run in parallel, so they may execute in either order;
+    # what the agent returns below is still in tool-call order.
+    assert sorted(calls) == sorted([("search_faculty", "EECS professors robotics"), ("search_courses", "EECS 140")])
     assert out["answer"] == "**Dr. Example** works on robotics, and EECS 140 is a course."
     assert out["sub_queries"] == ["EECS professors robotics", "EECS 140"]
     assert [r["metadata"]["source"] for r in out["results"]] == ["search_faculty", "search_courses"]

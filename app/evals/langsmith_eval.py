@@ -48,6 +48,8 @@ python -m app.evals.langsmith_eval --target graph:baseline [--prefix NAME] [--mi
 python -m app.evals.langsmith_eval --target legacy
 python -m app.evals.langsmith_eval --upload --all-variants   # legacy + every graph variant
 python -m app.evals.langsmith_eval --summary                 # markdown table of the latest experiments
+python -m app.evals.langsmith_eval --qa-set heldout --upload --target legacy
+                                  # the held-out set (app/evals/heldout.py) in its own dataset
 Exits 1 when entity precision is below the threshold (CI gate) or a target is not
 ready, 2 when LANGSMITH_API_KEY is missing.
 Needs LANGSMITH_API_KEY, ANTHROPIC_API_KEY, OPENAI_API_KEY and the data/ folder.
@@ -116,6 +118,22 @@ def _qa_pairs() -> List[Dict[str, Any]]:
     return QA_PAIRS
 
 
+def _heldout_pairs() -> List[Dict[str, Any]]:
+    from app.evals.heldout import HELDOUT_QA_PAIRS
+    return HELDOUT_QA_PAIRS
+
+
+# --qa-set name -> (default LangSmith dataset name, QA pair loader, dataset description)
+QA_SETS: Dict[str, Tuple[str, Callable[[], List[Dict[str, Any]]], str]] = {
+    "rag46": (config.DATASET_NAME, _qa_pairs,
+              "BabyJay RAG eval suite, one example per QA pair in "
+              "app/scripts/eval_rag.py (synced by app/evals/langsmith_eval.py)."),
+    "heldout": (config.HELDOUT_DATASET_NAME, _heldout_pairs,
+                "BabyJay held-out QA set (app/evals/heldout.py): never tuned on. "
+                "Synced by app/evals/langsmith_eval.py."),
+}
+
+
 def build_examples(qa_pairs: Optional[Sequence[Mapping[str, Any]]] = None) -> List[Dict[str, Any]]:
     """QA pairs → LangSmith example dicts. Rejects duplicate ids and broken regexes."""
     qa_pairs = _qa_pairs() if qa_pairs is None else qa_pairs
@@ -154,6 +172,7 @@ def upload_dataset(
     name: Optional[str] = None,
     client: Any = None,
     qa_pairs: Optional[Sequence[Mapping[str, Any]]] = None,
+    description: Optional[str] = None,
 ) -> str:
     """Create or update the dataset; return its id."""
     name = name or config.DATASET_NAME
@@ -163,13 +182,7 @@ def upload_dataset(
     if client.has_dataset(dataset_name=name):
         dataset = client.read_dataset(dataset_name=name)
     else:
-        dataset = client.create_dataset(
-            name,
-            description=(
-                "BabyJay RAG eval suite, one example per QA pair in "
-                "app/scripts/eval_rag.py (synced by app/evals/langsmith_eval.py)."
-            ),
-        )
+        dataset = client.create_dataset(name, description=description or QA_SETS["rag46"][2])
 
     by_id: Dict[str, Any] = {}
     stale: List[Any] = []
@@ -471,14 +484,14 @@ def _git_sha() -> str:
         return "unknown"
 
 
-def experiment_metadata(target: str, judges: bool = True) -> Dict[str, Any]:
+def experiment_metadata(target: str, judges: bool = True, dataset: Optional[str] = None) -> Dict[str, Any]:
     from app.scripts import eval_rag
 
     variant = _parse_target(target)
     meta: Dict[str, Any] = {
         "target": target,
         "variant": variant or "legacy",
-        "dataset": config.DATASET_NAME,
+        "dataset": dataset or config.DATASET_NAME,
         "git_sha": _git_sha(),
         "top_k": TOP_K,
         "judges": judges,
@@ -523,7 +536,7 @@ def run_experiment(
         evaluators=build_evaluators(judges),
         experiment_prefix=experiment_prefix,
         description=f"BabyJay {target} on {data}",
-        metadata=experiment_metadata(target, judges),
+        metadata=experiment_metadata(target, judges, data),
         max_concurrency=max_concurrency,
     )
 
@@ -596,7 +609,9 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--all-variants", action="store_true", help="legacy plus every graph prompt variant")
     p.add_argument("--summary", action="store_true", help="print the latest experiment per target")
     p.add_argument("--prefix", default=None, help="extra experiment name prefix")
-    p.add_argument("--dataset", default=None, help=f"dataset name (default {config.DATASET_NAME})")
+    p.add_argument("--qa-set", choices=sorted(QA_SETS), default="rag46",
+                   help="which QA pairs to upload and run: rag46 (eval_rag.QA_PAIRS) or heldout (app/evals/heldout.py)")
+    p.add_argument("--dataset", default=None, help="dataset name (default: the --qa-set's own dataset)")
     p.add_argument("--max-concurrency", type=int, default=4)
     p.add_argument("--skip-judges", action="store_true", help="only entity and retrieval metrics, no LLM judge calls")
     p.add_argument(
@@ -633,8 +648,10 @@ def main(argv: Optional[List[str]] = None, client: Any = None) -> int:
     _enable_stack_dumps()
     client = _get_client(client)
 
+    default_name, load_pairs, description = QA_SETS[args.qa_set]
+    args.dataset = args.dataset or default_name
     if args.upload:
-        upload_dataset(args.dataset, client=client)
+        upload_dataset(args.dataset, client=client, qa_pairs=load_pairs(), description=description)
 
     exit_code = 0
     rows: Dict[str, Dict[str, Optional[float]]] = {}
