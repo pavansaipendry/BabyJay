@@ -52,6 +52,11 @@ DEFAULT_VARIANT: str = "baseline"
 DEFAULT_LANGSMITH_PROJECT: str = "babyjay-langgraph"
 DATASET_NAME: str = "babyjay-rag-46"          # built from app/scripts/eval_rag.py QA_PAIRS
 HELDOUT_DATASET_NAME: str = "babyjay-heldout-30"  # app/evals/heldout.py; never tune against it
+# Per-PR smoke eval (.github/workflows/eval-smoke.yml): the 10 easy single-hop
+# questions of the 46-question set (never the held-out set), no LLM judges.
+CI_DATASET_NAME: str = "babyjay-ci-10"
+CI_QA_IDS: Tuple[str, ...] = ("E01", "E02", "E03", "E04", "E05", "E06", "E07", "E08", "E09", "E10")
+MIN_CI_ENTITY_PRECISION: float = 0.9          # 9 of 10; one miss is allowed for model variance
 MIN_ENTITY_PRECISION: float = 0.93            # CI gate; matches the current 43/46 baseline
 
 

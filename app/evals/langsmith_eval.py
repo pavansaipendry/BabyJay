@@ -50,6 +50,8 @@ python -m app.evals.langsmith_eval --upload --all-variants   # legacy + every gr
 python -m app.evals.langsmith_eval --summary                 # markdown table of the latest experiments
 python -m app.evals.langsmith_eval --qa-set heldout --upload --target legacy
                                   # the held-out set (app/evals/heldout.py) in its own dataset
+python -m app.evals.langsmith_eval --qa-set ci --upload --target graph:agentic --skip-judges \
+    --min-entity-precision 0.9    # the per-PR smoke eval (.github/workflows/eval-smoke.yml)
 Exits 1 when entity precision is below the threshold (CI gate) or a target is not
 ready, 2 when LANGSMITH_API_KEY is missing.
 Needs LANGSMITH_API_KEY, ANTHROPIC_API_KEY, OPENAI_API_KEY and the data/ folder.
@@ -123,6 +125,11 @@ def _heldout_pairs() -> List[Dict[str, Any]]:
     return HELDOUT_QA_PAIRS
 
 
+def _ci_pairs() -> List[Dict[str, Any]]:
+    by_id = {qa["id"]: qa for qa in _qa_pairs()}
+    return [by_id[i] for i in config.CI_QA_IDS]
+
+
 # --qa-set name -> (default LangSmith dataset name, QA pair loader, dataset description)
 QA_SETS: Dict[str, Tuple[str, Callable[[], List[Dict[str, Any]]], str]] = {
     "rag46": (config.DATASET_NAME, _qa_pairs,
@@ -131,6 +138,9 @@ QA_SETS: Dict[str, Tuple[str, Callable[[], List[Dict[str, Any]]], str]] = {
     "heldout": (config.HELDOUT_DATASET_NAME, _heldout_pairs,
                 "BabyJay held-out QA set (app/evals/heldout.py): never tuned on. "
                 "Synced by app/evals/langsmith_eval.py."),
+    "ci": (config.CI_DATASET_NAME, _ci_pairs,
+           "BabyJay per-PR smoke eval: config.CI_QA_IDS from app/scripts/eval_rag.py "
+           "(synced by app/evals/langsmith_eval.py)."),
 }
 
 
@@ -610,7 +620,8 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--summary", action="store_true", help="print the latest experiment per target")
     p.add_argument("--prefix", default=None, help="extra experiment name prefix")
     p.add_argument("--qa-set", choices=sorted(QA_SETS), default="rag46",
-                   help="which QA pairs to upload and run: rag46 (eval_rag.QA_PAIRS) or heldout (app/evals/heldout.py)")
+                   help="which QA pairs to upload and run: rag46 (eval_rag.QA_PAIRS), heldout "
+                        "(app/evals/heldout.py) or ci (config.CI_QA_IDS, the per-PR smoke eval)")
     p.add_argument("--dataset", default=None, help="dataset name (default: the --qa-set's own dataset)")
     p.add_argument("--max-concurrency", type=int, default=4)
     p.add_argument("--skip-judges", action="store_true", help="only entity and retrieval metrics, no LLM judge calls")
