@@ -505,7 +505,6 @@ Return format:
                 model="claude-haiku-4-5-20251001",
                 system=classify_system,
                 messages=[{"role": "user", "content": query}],
-                temperature=0,
                 max_tokens=200,
             )
 

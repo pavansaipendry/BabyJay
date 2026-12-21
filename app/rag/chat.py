@@ -35,7 +35,7 @@ SONNET_MODEL = "claude-sonnet-4-6"  # Used for main chat responses
 
 
 def _call_haiku(client: anthropic.Anthropic, system: str, messages: List[Dict],
-                temperature: float = 0.5, max_tokens: int = 1500) -> str:
+                max_tokens: int = 1500) -> str:
     """Unified helper to call Claude Haiku. Converts OpenAI-style messages to Anthropic format."""
     # Separate system prompt from conversation messages
     conversation = [m for m in messages if m["role"] != "system"]
@@ -56,14 +56,13 @@ def _call_haiku(client: anthropic.Anthropic, system: str, messages: List[Dict],
         model=HAIKU_MODEL,
         system=system,
         messages=merged,
-        temperature=temperature,
         max_tokens=max_tokens,
     )
     return response.content[0].text
 
 
 def _call_sonnet(client: anthropic.Anthropic, system: str, messages: List[Dict],
-                 temperature: float = 0.7, max_tokens: int = 1500) -> str:
+                 max_tokens: int = 1500) -> str:
     """Call Claude Sonnet for main chat responses — better conversational quality than Haiku."""
     conversation = [m for m in messages if m["role"] != "system"]
     merged = []
@@ -78,7 +77,6 @@ def _call_sonnet(client: anthropic.Anthropic, system: str, messages: List[Dict],
         model=SONNET_MODEL,
         system=system,
         messages=merged,
-        temperature=temperature,
         max_tokens=1500,
     )
     return response.content[0].text
@@ -268,7 +266,7 @@ RULES:
             return _call_haiku(
                 self.client, greeting_system,
                 [{"role": "user", "content": query}],
-                temperature=0.9, max_tokens=100
+                max_tokens=100
             )
         except Exception as e:
             if self.debug:
@@ -298,7 +296,7 @@ No bullet points. No emojis."""
             return _call_haiku(
                 self.client, about_system,
                 [{"role": "user", "content": query}],
-                temperature=0.8, max_tokens=200
+                max_tokens=200
             )
         except Exception as e:
             if self.debug:
@@ -410,7 +408,7 @@ No bullet points. No emojis."""
                 self.client,
                 "Fix typos, grammar, and text speak. Return ONLY the corrected query, nothing else.",
                 [{"role": "user", "content": query}],
-                temperature=0, max_tokens=100
+                max_tokens=100
             )
 
             if llm_cleaned and len(llm_cleaned) < len(query) * 3:
@@ -669,7 +667,7 @@ No bullet points. No emojis."""
                 self.client,
                 "Rewrite the follow-up question to include full context. Return only the rewritten question.",
                 [{"role": "user", "content": f"Conversation:\n{history_text}\n\nFollow-up: {question}\n\nRewritten:"}],
-                temperature=0, max_tokens=100
+                max_tokens=100
             )
             if expanded and len(expanded) > len(question):
                 return expanded
@@ -923,7 +921,7 @@ No bullet points. No emojis."""
                 print("[DEBUG] Calling Claude Sonnet...")
             assistant_msg = _call_sonnet(
                 self.client, enhanced_prompt, messages,
-                temperature=0.7, max_tokens=1500
+                max_tokens=1500
             )
             if use_history:
                 self._save_message("user", question)
